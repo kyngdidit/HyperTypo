@@ -59,7 +59,6 @@ cat <<EOF
     MACOS_CERT_P12          = содержимое $OUT/cert.p12.base64
     MACOS_CERT_PASSWORD     = содержимое $OUT/password.txt
     MACOS_SIGN_IDENTITY     = $NAME
-    MACOS_CERT_SELF_SIGNED  = 1
 
 ВАЖНО:
   • Сохраните cert.p12 и пароль в менеджере паролей. Потеряете — следующая версия будет
