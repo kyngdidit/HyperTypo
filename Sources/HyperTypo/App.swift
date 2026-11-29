@@ -69,15 +69,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func accessGranted() {
         if tap.start() {
-            hud.show("Готово! HyperTypo работает.\nЗначок Aa⇄ — в строке меню.", seconds: 3)
+            hud.show("Готово! HyperTypo работает.\nЗначок с двумя кругами — в строке меню.", seconds: 3)
         }
         updateTitle()
     }
 
+    /// Шаблонные иконки строки меню: macOS сама красит их под светлую/тёмную тему
+    private static func menuBarImage(_ name: String) -> NSImage? {
+        guard let img = NSImage(named: name) else { return nil }
+        img.isTemplate = true
+        img.size = NSSize(width: 22, height: 18)
+        return img
+    }
+    private lazy var iconNormal = AppDelegate.menuBarImage("MenuBarIcon")
+    private lazy var iconAlert = AppDelegate.menuBarImage("MenuBarIconAlert")
+
     private func updateTitle() {
         guard let button = statusItem?.button else { return }
         let running = tap?.isRunning ?? false
-        button.title = !running ? "Aa⚠︎" : (engine.autoCorrect ? "Aa⇄" : "Aa")
+        if let normal = iconNormal, let alert = iconAlert {
+            button.image = running ? normal : alert
+            button.title = ""
+        } else {
+            // запасной вариант, если картинок нет в сборке
+            button.image = nil
+            button.title = !running ? "Aa⚠︎" : (engine.autoCorrect ? "Aa⇄" : "Aa")
+        }
+        // автоисправление выключено — иконка бледнее (штатное поведение строки меню)
+        button.appearsDisabled = running && !engine.autoCorrect
         button.toolTip = !running ? "HyperTypo: нет «Универсального доступа»"
             : "HyperTypo — автоисправление " + (engine.autoCorrect ? "включено" : "выключено")
     }
