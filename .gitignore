@@ -1,0 +1,29 @@
+# Сборка Swift
+.build/
+.swiftpm/
+DerivedData/
+xcuserdata/
+*.xcodeproj/
+Package.resolved
+
+# Результаты сборки — выкладываются в релизы, а не в код
+build/
+*.app
+*.dmg
+*.dmg.sha256
+
+# macOS
+.DS_Store
+
+# [SECURITY] сертификаты и ключи подписи — только в секретах GitHub, никогда в репозитории
+*.p12
+*.pfx
+*.cer
+*.pem
+*.key
+*.keychain
+*.keychain-db
+*.mobileprovision
+*.provisionprofile
+.env
+signing/

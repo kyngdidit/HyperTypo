@@ -1,0 +1,126 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+# [SECURITY] по умолчанию — только чтение; запись нужна лишь шагу публикации релиза
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      # [SECURITY] секреты — только через переменные окружения, никогда не подставляются в текст команд.
+      # Для pull request из чужих форков GitHub секреты не передаёт — тогда подпись ad-hoc.
+      CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+      CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+      CERT_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+      CERT_SELF_SIGNED: ${{ secrets.MACOS_CERT_SELF_SIGNED }}
+      APPLE_ID: ${{ secrets.APPLE_ID }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Версия инструментов
+        run: |
+          sw_vers
+          swift --version
+
+      - name: Тесты ядра
+        run: swift test
+
+      - name: Версия сборки
+        env:
+          REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          SHA: ${{ github.sha }}
+        run: |
+          if [ "$REF_TYPE" = "tag" ] && [[ "$REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "VERSION=${REF_NAME#v}" >> "$GITHUB_ENV"
+          else
+            echo "VERSION=0.0.0-dev+${SHA:0:7}" >> "$GITHUB_ENV"
+          fi
+
+      - name: Сертификат подписи
+        if: env.CERT_P12 != ''
+        run: |
+          KEYCHAIN="$RUNNER_TEMP/signing.keychain-db"
+          KPASS="$(openssl rand -hex 24)"
+          security create-keychain -p "$KPASS" "$KEYCHAIN"
+          security set-keychain-settings -lut 3600 "$KEYCHAIN"
+          security unlock-keychain -p "$KPASS" "$KEYCHAIN"
+          printf '%s' "$CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -k "$KEYCHAIN" -P "$CERT_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KPASS" "$KEYCHAIN" >/dev/null
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+          if [ "$CERT_SELF_SIGNED" = "1" ]; then
+            # самоподписанному сертификату нужно доверие для подписи кода (только на этой машине сборки)
+            openssl pkcs12 -in "$RUNNER_TEMP/cert.p12" -clcerts -nokeys -passin env:CERT_PASSWORD \
+              -out "$RUNNER_TEMP/cert.pem" 2>/dev/null \
+              || openssl pkcs12 -legacy -in "$RUNNER_TEMP/cert.p12" -clcerts -nokeys -passin env:CERT_PASSWORD -out "$RUNNER_TEMP/cert.pem"
+            sudo security add-trusted-cert -d -r trustRoot -p codeSign -k /Library/Keychains/System.keychain "$RUNNER_TEMP/cert.pem"
+          fi
+          rm -f "$RUNNER_TEMP/cert.p12" "$RUNNER_TEMP/cert.pem"
+          security find-identity -v -p codesigning "$KEYCHAIN"
+          echo "SIGN_IDENTITY=$CERT_IDENTITY" >> "$GITHUB_ENV"
+
+      - name: Нотаризация включена?
+        if: env.CERT_P12 != '' && env.APPLE_ID != '' && env.APPLE_TEAM_ID != '' && env.APPLE_APP_PASSWORD != ''
+        run: echo "NOTARIZE=1" >> "$GITHUB_ENV"
+
+      - name: Сборка приложения
+        run: scripts/build-app.sh
+
+      - name: Образ диска
+        run: |
+          brew install create-dmg || echo "create-dmg недоступен — будет простой образ"
+          scripts/make-dmg.sh
+
+      - name: Нотаризация
+        if: env.NOTARIZE == '1'
+        run: |
+          xcrun notarytool submit build/HyperTypo.dmg \
+            --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD" --wait
+          xcrun stapler staple build/HyperTypo.dmg
+          shasum -a 256 build/HyperTypo.dmg | tee build/HyperTypo.dmg.sha256
+
+      - name: Проверка Gatekeeper (для сведения)
+        run: spctl --assess --type execute --verbose=4 build/HyperTypo.app || echo "без нотаризации Gatekeeper и должен отказать"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HyperTypo-${{ env.VERSION }}
+          path: |
+            build/HyperTypo.dmg
+            build/HyperTypo.dmg.sha256
+          if-no-files-found: error
+          retention-days: 30
+
+  release:
+    if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Опубликовать релиз
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: gh release create "$TAG" dist/HyperTypo.dmg dist/HyperTypo.dmg.sha256 --repo "$REPO" --title "HyperTypo $TAG" --generate-notes
