@@ -34,7 +34,7 @@ SIGN_ARGS=(--force --options runtime --sign "$SIGN_IDENTITY")
 if [ "${NOTARIZE:-0}" = "1" ]; then SIGN_ARGS+=(--timestamp); else SIGN_ARGS+=(--timestamp=none); fi
 codesign "${SIGN_ARGS[@]}" "$APP"
 codesign --verify --strict --verbose=2 "$APP"
-codesign -dv "$APP" 2>&1 | grep -E "Identifier|Authority|Signature|Runtime" || true
+codesign -dvv "$APP" 2>&1 | grep -E "Identifier|Authority|Signature|Runtime" || true
 
 file "$APP/Contents/MacOS/HyperTypo"
 echo "✓ $APP"

@@ -5,6 +5,9 @@ on:
     branches: [main]
     tags: ['v*']
   pull_request:
+  # релиз, созданный вручную на сайте GitHub (Releases → Draft a new release → Publish)
+  release:
+    types: [published]
   workflow_dispatch:
 
 # [SECURITY] по умолчанию — только чтение; запись нужна лишь шагу публикации релиза
@@ -25,7 +28,6 @@ jobs:
       CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
       CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
       CERT_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
-      CERT_SELF_SIGNED: ${{ secrets.MACOS_CERT_SELF_SIGNED }}
       APPLE_ID: ${{ secrets.APPLE_ID }}
       APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
       APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
@@ -64,11 +66,15 @@ jobs:
           security import "$RUNNER_TEMP/cert.p12" -k "$KEYCHAIN" -P "$CERT_PASSWORD" -T /usr/bin/codesign
           security set-key-partition-list -S apple-tool:,apple: -s -k "$KPASS" "$KEYCHAIN" >/dev/null
           security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
-          if [ "$CERT_SELF_SIGNED" = "1" ]; then
-            # самоподписанному сертификату нужно доверие для подписи кода (только на этой машине сборки)
-            openssl pkcs12 -in "$RUNNER_TEMP/cert.p12" -clcerts -nokeys -passin env:CERT_PASSWORD \
-              -out "$RUNNER_TEMP/cert.pem" 2>/dev/null \
-              || openssl pkcs12 -legacy -in "$RUNNER_TEMP/cert.p12" -clcerts -nokeys -passin env:CERT_PASSWORD -out "$RUNNER_TEMP/cert.pem"
+          # самоподписанный сертификат (издатель = владелец) определяем сами: ему нужно доверие
+          # для подписи кода — только на этой временной машине сборки
+          openssl pkcs12 -in "$RUNNER_TEMP/cert.p12" -clcerts -nokeys -passin env:CERT_PASSWORD \
+            -out "$RUNNER_TEMP/cert.pem" 2>/dev/null \
+            || openssl pkcs12 -legacy -in "$RUNNER_TEMP/cert.p12" -clcerts -nokeys -passin env:CERT_PASSWORD -out "$RUNNER_TEMP/cert.pem"
+          SUBJ="$(openssl x509 -in "$RUNNER_TEMP/cert.pem" -noout -subject | sed 's/^subject= *//')"
+          ISS="$(openssl x509 -in "$RUNNER_TEMP/cert.pem" -noout -issuer | sed 's/^issuer= *//')"
+          if [ "$SUBJ" = "$ISS" ]; then
+            echo "Сертификат самоподписанный — добавляю доверие для подписи кода"
             sudo security add-trusted-cert -d -r trustRoot -p codeSign -k /Library/Keychains/System.keychain "$RUNNER_TEMP/cert.pem"
           fi
           rm -f "$RUNNER_TEMP/cert.p12" "$RUNNER_TEMP/cert.pem"
@@ -123,4 +129,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
           REPO: ${{ github.repository }}
-        run: gh release create "$TAG" dist/HyperTypo.dmg dist/HyperTypo.dmg.sha256 --repo "$REPO" --title "HyperTypo $TAG" --generate-notes
+        run: |
+          # релиз уже создан вручную на сайте — прикрепляем файлы к нему; иначе создаём
+          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/HyperTypo.dmg dist/HyperTypo.dmg.sha256 --repo "$REPO" --clobber
+          else
+            gh release create "$TAG" dist/HyperTypo.dmg dist/HyperTypo.dmg.sha256 --repo "$REPO" \
+              --title "HyperTypo $TAG" --generate-notes
+          fi

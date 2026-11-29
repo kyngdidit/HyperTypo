@@ -81,18 +81,18 @@ scripts/make-dmg.sh           # build/HyperTypo.dmg
 ## Выпуск версии (для сопровождающих)
 
 Сборку, подпись и публикацию делает GitHub Actions (`.github/workflows/build.yml`).
-Тег вида `v1.0.0` → сборка → релиз с `HyperTypo.dmg`:
+Выпустить версию можно двумя способами — в обоих через несколько минут к релизу прикрепится `HyperTypo.dmg`:
 
-```bash
-git tag v1.0.0 && git push origin v1.0.0
-```
+- **На сайте:** Releases → **Draft a new release** → в «Choose a tag» введите `v1.0.0` и выберите
+  «Create new tag» → **Publish release**;
+- **Из терминала:** `git tag v1.0.0 && git push origin v1.0.0`.
 
 Подпись настраивается секретами репозитория (Settings → Secrets and variables → Actions):
 
 | Режим | Секреты | Что получат пользователи |
 |---|---|---|
 | Без секретов | — | ad-hoc подпись: «Универсальный доступ» придётся выдавать заново после каждого обновления |
-| Свой сертификат | `MACOS_CERT_P12`, `MACOS_CERT_PASSWORD`, `MACOS_SIGN_IDENTITY`, `MACOS_CERT_SELF_SIGNED=1` | доступ сохраняется между обновлениями; при первом запуске — «Всё равно открыть» |
+| Свой сертификат | `MACOS_CERT_P12`, `MACOS_CERT_PASSWORD`, `MACOS_SIGN_IDENTITY` | доступ сохраняется между обновлениями; при первом запуске — «Всё равно открыть» |
 | Apple Developer ID | `MACOS_CERT_P12`, `MACOS_CERT_PASSWORD`, `MACOS_SIGN_IDENTITY`, `APPLE_ID`, `APPLE_TEAM_ID`, `APPLE_APP_PASSWORD` | подпись + нотаризация: открывается без предупреждений |
 
 Свой сертификат создаёт `scripts/create-signing-cert.sh` — он же подскажет, какие секреты добавить.
